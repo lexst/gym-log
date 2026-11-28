@@ -56,6 +56,12 @@ const firstText = (ws, exId, wid) => (L.history(ws, exId).some((x) => x.workoutI
 // What the next session of a planned exercise starts with. Compared with
 // the same day only; the first time on a day, take the last weight from
 // any day as a starting point.
+// The set behind the best estimated 1RM, as "60×8".
+const bestSet = (e) => {
+  const b = L.doneSets(e).reduce((m, x) => (!m || L.e1rm(x.w, x.r) > L.e1rm(m.w, m.r) ? x : m), null);
+  return b ? `${L.fmtNum(b.w)}×${b.r}` : '';
+};
+
 // A note from last time on this day is shown as a reminder next time.
 function PrevNote({ text }) {
   return (
@@ -77,14 +83,18 @@ function plannedStart(it, ws, dayId) {
 // since chosen to hold that weight.
 function upSuggestion(exId, last, step) {
   if (!last?.nextUp || last.weight == null || !L.canRaise(last)) return null;
-  if (store.get('exercise', exId)?.hold === last.weight) return null;
-  return { weight: L.nextWeight(last.weight, 1, step || 2.5, isDumbbell(exId)), up: true, marked: true };
+  if (store.get('exercise', exId)?.hold === L.topWeight(last)) return null;
+  return { weight: L.nextWeight(L.topWeight(last), 1, step || 2.5, isDumbbell(exId)), up: true, marked: true };
 }
 
 function startWorkout(day) {
   const ws = workouts();
   const entries = day.items.map((it) => {
-    const { weight, marked } = plannedStart(it, ws, day.id);
+    const { weight, marked, up, prev } = plannedStart(it, ws, day.id);
+    // Different weights per set last time: start with the same pattern,
+    // unless the weight goes up.
+    const pe = prev?.entry;
+    const setW = pe && L.mixed(pe) && !up ? Array.from({ length: it.sets }, (_, i) => L.setWeight(pe, i)) : null;
     const ex = store.get('exercise', it.exId);
     if (marked && ex?.hold != null) store.put('exercise', { ...ex, hold: null });
     return {
@@ -95,6 +105,7 @@ function startWorkout(day) {
       repMax: it.repMax,
       step: it.step,
       weight,
+      setW,
       reps: Array(it.sets).fill(null),
       warmup: it.warmup ? { weight: L.warmupWeight(weight), reps: null, done: false } : null,
       note: '',
@@ -251,7 +262,7 @@ function DayPreview({ dayId, back, go, replace }) {
               </div>
               <div className="small muted">
                 {prev
-                  ? `Letztes Mal ${L.fmtDate(prev.date, false)}: ${L.fmtNum(prev.entry.weight)} kg × ${L.doneReps(prev.entry).join('/')}`
+                  ? `Letztes Mal ${L.fmtDate(prev.date, false)}: ${L.fmtSets(prev.entry)}`
                   : firstText(ws, it.exId)}
               </div>
               {prev?.entry.note?.trim() && <PrevNote text={prev.entry.note} />}
@@ -297,12 +308,12 @@ function EntryCard({ w, entry, index, update, removeEntry, move, ws }) {
     warmup: entry.warmup && !entry.warmup.done ? { ...entry.warmup, weight: L.warmupWeight(weight) } : entry.warmup,
   });
   const hold = () => {
-    if (ex) store.put('exercise', { ...ex, hold: prev.weight });
-    set(withWeight(prev.weight));
+    if (ex) store.put('exercise', { ...ex, hold: L.topWeight(prev) });
+    set(withWeight(L.topWeight(prev)));
   };
   const unhold = () => {
     if (ex) store.put('exercise', { ...ex, hold: null });
-    set(withWeight(L.nextWeight(prev.weight, 1, entry.step, isDumbbell(entry.exId))));
+    set(withWeight(L.nextWeight(L.topWeight(prev), 1, entry.step, isDumbbell(entry.exId))));
   };
   // Judge the result only once every set is logged, not halfway through.
   const r = w.finished || entry.reps.every((x) => x != null) ? L.compare(entry, prev) : null;
@@ -313,6 +324,12 @@ function EntryCard({ w, entry, index, update, removeEntry, move, ws }) {
     reps[i] = v;
     set({ reps });
   };
+  const setW = (i, v) => {
+    const a = Array.from({ length: entry.reps.length }, (_, k) => entry.setW?.[k] ?? null);
+    a[i] = v;
+    set({ setW: a });
+  };
+  const perSet = !!entry.setW;
   const sides = entry.side || { L: [...entry.reps], R: [...entry.reps] };
   const setSide = (i, k, v) => {
     const side = { L: [...sides.L], R: [...sides.R] };
@@ -323,7 +340,7 @@ function EntryCard({ w, entry, index, update, removeEntry, move, ws }) {
   };
   const resize = (n) => {
     const fit = (a) => Array.from({ length: n }, (_, i) => a[i] ?? null);
-    set({ reps: fit(entry.reps), ...(entry.side ? { side: { L: fit(entry.side.L), R: fit(entry.side.R) } } : {}) });
+    set({ reps: fit(entry.reps), ...(entry.setW ? { setW: fit(entry.setW) } : {}), ...(entry.side ? { side: { L: fit(entry.side.L), R: fit(entry.side.R) } } : {}) });
   };
   const toggleSides = () => {
     const on = !entry.unilateral;
@@ -350,7 +367,7 @@ function EntryCard({ w, entry, index, update, removeEntry, move, ws }) {
         <span className="chip">{target}</span>
         {prev ? (
           <span className="muted">
-            Letztes Mal: {L.fmtNum(prev.weight)} kg{perSide(prev)} × {L.doneReps(prev).join('/')}
+            Letztes Mal: {L.fmtSets(prev, perSide(prev))}
           </span>
         ) : (
           <span className="muted">{firstText(ws, entry.exId, w.id)}</span>
@@ -368,12 +385,12 @@ function EntryCard({ w, entry, index, update, removeEntry, move, ws }) {
       {sug?.up && entry.weight === sug.weight && !L.hasData(entry) && (
         <div className="hint ok">
           {sug.marked ? '↑ Gewicht erhöht, wie letztes Mal markiert' : '↑ Gewicht erhöht: letztes Mal oberes Ende erreicht'}
-          <button className="hint-alt" onClick={hold}>Lieber {L.fmtNum(prev.weight)} kg halten, Wdh. steigern</button>
+          <button className="hint-alt" onClick={hold}>Lieber {L.fmtNum(L.topWeight(prev))} kg halten, Wdh. steigern</button>
         </div>
       )}
       {sug?.held && !w.finished && (
         <div className="hint held">
-          Gewicht {L.fmtNum(prev.weight)} kg gehalten – Wiederholungen steigern
+          Gewicht {L.fmtNum(L.topWeight(prev))} kg gehalten – Wiederholungen steigern
           <button className="hint-alt" onClick={unhold}>Doch erhöhen</button>
         </div>
       )}
@@ -402,6 +419,18 @@ function EntryCard({ w, entry, index, update, removeEntry, move, ws }) {
       {entry.reps.map((rep, i) => (
         <div className="set-row" key={i}>
           <span className="set-label">Satz {i + 1}</span>
+          {perSet && (
+            <span className="set-w">
+              <NumField
+                className="w-sm"
+                value={entry.setW[i]}
+                placeholder={L.fmtNum(entry.weight) || '—'}
+                onChange={(v) => setW(i, v)}
+                ariaLabel={`Gewicht, Satz ${i + 1}`}
+              />
+              <span className="muted small">kg</span>
+            </span>
+          )}
           {entry.unilateral ? (
             ['L', 'R'].map((k) => (
               <span className="side" key={k}>
@@ -439,6 +468,9 @@ function EntryCard({ w, entry, index, update, removeEntry, move, ws }) {
         {entry.reps.length > 1 && (
           <button className="link small" onClick={() => resize(entry.reps.length - 1)}>− Satz</button>
         )}
+        <button className="link small" onClick={() => set({ setW: perSet ? null : Array(entry.reps.length).fill(null) })}>
+          {perSet ? 'ein Gewicht' : 'Gewicht je Satz'}
+        </button>
         <button className="link small" onClick={toggleSides}>{entry.unilateral ? 'beidseitig' : 'links/rechts'}</button>
         {!entry.warmup && (
           <button className="link small" onClick={() => set({ warmup: { weight: L.warmupWeight(entry.weight), reps: null, done: false } })}>
@@ -548,7 +580,7 @@ function Workout({ id, back }) {
           repMin: prev?.repMin || null,
           repMax: prev?.repMax || null,
           step: prev?.step || 2.5,
-          weight: prev?.weight ?? null,
+          weight: prev ? L.topWeight(prev) : null,
           reps: Array(prev?.reps?.length || 1).fill(null),
           warmup: null,
           note: '',
@@ -934,7 +966,7 @@ function HistoryView({ go }) {
                 <div key={i} className="hist-line small">
                   <span className="hist-name">{exName(e.exId)}</span>
                   {mv && <span className="moved" title={`Plan: Nr. ${mv.plan}`}>Nr. {mv.now}</span>}
-                  <span className="muted">{L.fmtNum(e.weight)}×{L.doneReps(e).join('/')}</span>
+                  <span className="muted">{L.fmtSets(e)}</span>
                   <ResultBadge r={L.compare(e, prev)} pr={L.isPr(all, e, w)} top={L.topReached(e)} soft={w.pause} />
                 </div>
               );
@@ -1000,13 +1032,13 @@ function ProgressList({ go }) {
             <h2>{g}</h2>
             {items.map(({ e, h }) => {
               const last = h[h.length - 1];
-              const diff = last.entry.weight - h[0].entry.weight;
+              const diff = L.topWeight(last.entry) - L.topWeight(h[0].entry);
               return (
                 <button key={e.id} className="card list-card" onClick={() => go('exercise', { exId: e.id })}>
                   <div className="row between">
                     <div className="big">{e.name}</div>
                     <div className="right">
-                      <div className="big">{L.fmtNum(last.entry.weight)} kg</div>
+                      <div className="big">{L.fmtNum(L.topWeight(last.entry))} kg</div>
                       <div className={'small ' + (diff > 0 ? 'good' : 'muted')}>
                         {h.length > 1 ? (diff > 0 ? '+' : '') + L.fmtNum(diff) + ' kg' : 'neu'}
                       </div>
@@ -1026,8 +1058,8 @@ function ExerciseProgress({ exId, back, go }) {
   const ws = workouts();
   const h = L.history(ws, exId);
   const best = h.reduce((b, x) => (L.bestE1rm(x.entry) > (b ? L.bestE1rm(b.entry) : 0) ? x : b), null);
-  const maxW = h.reduce((b, x) => (!b || x.entry.weight > b.entry.weight ? x : b), null);
-  const points = h.map((x) => ({ x: L.fmtDate(x.date, false), y1: x.entry.weight, y2: Math.round(L.bestE1rm(x.entry) * 10) / 10 }));
+  const maxW = h.reduce((b, x) => (!b || L.topWeight(x.entry) > L.topWeight(b.entry) ? x : b), null);
+  const points = h.map((x) => ({ x: L.fmtDate(x.date, false), y1: L.topWeight(x.entry), y2: Math.round(L.bestE1rm(x.entry) * 10) / 10 }));
   return (
     <>
       <Header title={exName(exId)} onBack={back} />
@@ -1035,13 +1067,13 @@ function ExerciseProgress({ exId, back, go }) {
         <div className="stats">
           <div className="stat">
             <div className="muted small">Max. Gewicht</div>
-            <div className="big">{maxW ? L.fmtNum(maxW.entry.weight) : '—'} kg</div>
+            <div className="big">{maxW ? L.fmtNum(L.topWeight(maxW.entry)) : '—'} kg</div>
             <div className="muted small">{maxW ? L.fmtDate(maxW.date) : ''}</div>
           </div>
           <div className="stat">
             <div className="muted small">Rekord (≈1RM)</div>
             <div className="big">{best ? L.fmtNum(Math.round(L.bestE1rm(best.entry) * 10) / 10) : '—'} kg</div>
-            <div className="muted small">{best ? `${L.fmtNum(best.entry.weight)}×${Math.max(...L.doneReps(best.entry))}` : ''}</div>
+            <div className="muted small">{best ? bestSet(best.entry) : ''}</div>
           </div>
           <div className="stat">
             <div className="muted small">Trainings</div>
@@ -1067,7 +1099,7 @@ function ExerciseProgress({ exId, back, go }) {
                   {L.fmtDate(x.date)} <span className="muted small">{dayName(wk?.dayId)}</span>
                   {mv && <span className="moved small"> · als Nr. {mv.now} (Plan: {mv.plan})</span>}
                 </span>
-                <span>{L.fmtNum(x.entry.weight)} kg × {L.doneReps(x.entry).join('/')}</span>
+                <span>{L.fmtSets(x.entry)}</span>
                 <ResultBadge r={L.compare(x.entry, prev)} top={L.topReached(x.entry)} soft={wk?.pause} />
               </div>
               {x.entry.note && <div className="muted small hist-note">{x.entry.note}</div>}

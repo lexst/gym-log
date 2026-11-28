@@ -102,12 +102,43 @@ export function doneReps(entry) {
   return (entry.reps || []).filter((r) => r !== null && r !== undefined && r > 0);
 }
 
+// Per-set weights: entry.setW[i] overrides entry.weight for set i
+// (null = same as the main weight).
+export const setWeight = (entry, i) => entry.setW?.[i] ?? entry.weight;
+
+// Logged sets as {w, r}, in order.
+export function doneSets(entry) {
+  return (entry.reps || [])
+    .map((r, i) => ({ w: setWeight(entry, i), r }))
+    .filter((x) => x.r !== null && x.r !== undefined && x.r > 0);
+}
+
+// Sets were done with different weights.
+export function mixed(entry) {
+  const ws = doneSets(entry).map((x) => x.w);
+  return ws.some((w) => w !== ws[0]);
+}
+
+// Heaviest logged set (the main weight when nothing is logged yet).
+export function topWeight(entry) {
+  const ws = doneSets(entry).map((x) => x.w ?? 0);
+  return ws.length ? Math.max(...ws) : entry.weight;
+}
+
+// "60 kg × 8/9", or "60 kg × 8 · 55 kg × 10" with different weights.
+export function fmtSets(entry, suffix = '') {
+  const sets = doneSets(entry);
+  if (!sets.length) return '';
+  if (!mixed(entry)) return `${fmtNum(sets[0].w)} kg${suffix} × ${sets.map((x) => x.r).join('/')}`;
+  return sets.map((x) => `${fmtNum(x.w)} kg × ${x.r}`).join(' · ') + suffix;
+}
+
 export function hasData(entry) {
   return doneReps(entry).length > 0;
 }
 
 export function bestE1rm(entry) {
-  return Math.max(0, ...doneReps(entry).map((r) => e1rm(entry.weight, r)));
+  return Math.max(0, ...doneSets(entry).map((x) => e1rm(x.w, x.r)));
 }
 
 // All finished sessions of one exercise, oldest first. With dayId, only
@@ -154,10 +185,10 @@ export function topReached(entry) {
 export function suggest(target, last, step = 2.5, opts = {}) {
   if (!last) return null;
   if (topReached({ ...last, sets: target.sets || last.reps?.length, repMax: target.repMax })) {
-    if (opts.hold != null && opts.hold === last.weight) return { weight: last.weight, up: false, held: true };
-    return { weight: nextWeight(last.weight, 1, step, opts.dumbbells), up: true };
+    if (opts.hold != null && opts.hold === topWeight(last)) return { weight: topWeight(last), up: false, held: true };
+    return { weight: nextWeight(topWeight(last), 1, step, opts.dumbbells), up: true };
   }
-  return { weight: last.weight, up: false };
+  return { weight: topWeight(last), up: false };
 }
 
 // One step up (dir 1) or down (dir -1), on the dumbbell rack if dumbbells.
@@ -173,8 +204,15 @@ export function nextWeight(w, dir, step = 2.5, dumbbells = false) {
 export function compare(entry, prev) {
   if (!hasData(entry)) return null;
   if (!prev) return 'new';
-  if (entry.weight > prev.weight) return 'up';
-  if (entry.weight < prev.weight) return 'down';
+  // With different weights per set, compare the total load (kg × reps).
+  if (mixed(entry) || mixed(prev)) {
+    const load = (e) => doneSets(e).reduce((s, x) => s + (x.w || 0) * x.r, 0);
+    const a = load(entry);
+    const b = load(prev);
+    return a > b + 1e-9 ? 'up' : a < b - 1e-9 ? 'down' : 'same';
+  }
+  if (topWeight(entry) > topWeight(prev)) return 'up';
+  if (topWeight(entry) < topWeight(prev)) return 'down';
   const a = doneReps(entry).reduce((s, r) => s + r, 0);
   const b = doneReps(prev).reduce((s, r) => s + r, 0);
   return a > b ? 'up' : a < b ? 'down' : 'same';

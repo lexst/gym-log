@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { warmupWeight, suggest, compare, isPr, nextDayId, parseNum, previous, combineSides, topReached, fmtClock, parsePattern, phaseAt, moved, moveEntry, nextWeight, canRaise } from './logic.js';
+import * as L2 from './logic.js';
 
 test('warm-up is half the weight, rounded down', () => {
   assert.equal(warmupWeight(65), 30);
@@ -129,4 +130,17 @@ test('canRaise: top of range, or all sets logged without a range', () => {
   assert.equal(canRaise({ repMin: 6, repMax: 8, sets: 2, reps: [8, 8] }), true);
   assert.equal(canRaise({ sets: 2, reps: [10, null] }), false);
   assert.equal(canRaise({ sets: 2, reps: [10, 10] }), true);
+});
+
+test('per-set weights', () => {
+  const e = { weight: 10, setW: [null, 8], reps: [8, 10] };
+  assert.equal(L2.mixed(e), true);
+  assert.equal(L2.topWeight(e), 10);
+  assert.equal(L2.fmtSets(e), '10 kg × 8 · 8 kg × 10');
+  assert.equal(L2.fmtSets({ weight: 10, reps: [8, 9] }), '10 kg × 8/9');
+  // load 80+80=160 vs 10*8*2=160 -> same; one more rep -> up
+  assert.equal(compare(e, { weight: 10, reps: [8, 8] }), 'same');
+  assert.equal(compare({ ...e, reps: [8, 11] }, { weight: 10, reps: [8, 8] }), 'up');
+  // progression from the heaviest set
+  assert.deepEqual(suggest({ sets: 2, repMax: 10 }, { weight: 10, setW: [null, 8], reps: [10, 10] }, 2.5), { weight: 12.5, up: true });
 });
