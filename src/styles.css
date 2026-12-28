@@ -247,6 +247,7 @@ button.card:active { background: var(--card2); }
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--line);
 }
+.typing .timer, .typing .tabs { display: none; }
 .timer > .muted { margin-right: auto; }
 .timer-clock { display: flex; flex-direction: column; line-height: 1.1; min-width: 72px; }
 .timer-time { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
