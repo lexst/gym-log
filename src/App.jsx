@@ -405,7 +405,7 @@ function EntryCard({ w, entry, index, update, removeEntry, move, ws }) {
           <span className="set-label">Aufwärmen</span>
           <NumField className="w-sm" value={entry.warmup.weight} onChange={(v) => set({ warmup: { ...entry.warmup, weight: v } })} ariaLabel="Aufwärmgewicht" />
           <span className="muted small">kg ×</span>
-          <NumField className="w-sm" value={entry.warmup.reps} placeholder="—" onChange={(v) => set({ warmup: { ...entry.warmup, reps: v } })} ariaLabel="Aufwärm-Wiederholungen" />
+          <NumField className="w-sm" value={entry.warmup.reps} placeholder="—" onChange={(v) => set({ warmup: { ...entry.warmup, reps: v, done: v != null } })} ariaLabel="Aufwärm-Wiederholungen" />
           <button
             className={'tick' + (entry.warmup.done ? ' on' : '')}
             onClick={() => set({ warmup: { ...entry.warmup, done: !entry.warmup.done } })}
